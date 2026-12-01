@@ -1,0 +1,15 @@
+{
+  "schema": "ast.verified-recovery-input.v1",
+  "repository": "Mikeyphw/arm64-static-tools",
+  "repository_id": 1460941086,
+  "run_id": 44143478178,
+  "artifact_id": 14355297800,
+  "head_sha": "47fc1946acfd8b1197961557445d965fd7d9b968",
+  "conclusion": "success",
+  "artifact_sha256": "38cd0c7fbad2a0ce05c841a03a2d4a019957bf7b497690da7acde29571b57ca3",
+  "module_path": "dist/arm64-static-tools-0.6.0.zip",
+  "module_sha256": "b74c6602d46a15634f377d69b6ff9b3679f5743c6fc32d6e575d022367711590",
+  "lock_sha256": "ef5c1c42a29fc1c4943caa79e041f184a79765b11b27d7cb3bb1e82dc52295b4",
+  "sources_sha256": "b15781b6f3f4a1e38ecf4590b08aa8f35cea4cf01d388158e75708a7f61c4c1b",
+  "plugin_lock_sha256": "a9052700ffa78ee4a9998293ba1e3619b2ebddff2ff337b44cc02fda00095036"
+}

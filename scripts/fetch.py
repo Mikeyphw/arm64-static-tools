@@ -407,8 +407,25 @@ def materialize_tool(tool: dict, url: str, cache: Path, expected_source_sha: str
         bindir = cache / "bin" / tool["name"]
         bindir.mkdir(parents=True, exist_ok=True)
         cached = bindir / binary_sha
-        if not cached.exists():
-            shutil.copy2(chosen, cached)
+        if cached.is_symlink() or (cached.exists() and not cached.is_file()):
+            raise RuntimeError(f"unsafe executable cache entry: {cached}")
+        if cached.exists():
+            if cached.stat().st_nlink != 1 or sha256(cached) != binary_sha:
+                raise RuntimeError(f"corrupt executable cache entry: {cached}")
+        else:
+            with tempfile.NamedTemporaryFile(dir=bindir, prefix=".qualified-", delete=False) as out:
+                staged = Path(out.name)
+                try:
+                    with chosen.open("rb") as src:
+                        shutil.copyfileobj(src, out)
+                    out.flush()
+                    os.fsync(out.fileno())
+                    if sha256(staged) != binary_sha:
+                        raise RuntimeError("staged executable digest mismatch")
+                    staged.chmod(0o755)
+                    os.replace(staged, cached)
+                finally:
+                    staged.unlink(missing_ok=True)
         cached.chmod(cached.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     meta = {
         "source_sha256": source_sha,

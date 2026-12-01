@@ -170,7 +170,7 @@ The launcher does not auto-mount, decrypt, flash or fetch updates.
 The offline Zinit bundle is built from pinned Git commits and trees in
 `manifest/plugins.json` into the ZIP staging directory, not vendored into Git.
 Plugin sources are downloaded only at package-build time, never in recovery.
-`ast menu` remains a terminal entry point until the Rich dashboard in R02.
+`ast menu` launches the current numbered shell dashboard; no Rich runtime is installed.
 
 Optional LSD and Oh My Posh prebuilts are approved in `manifest/sources.json`
 with static ELF qualification. After `make update`, commit the new lockfile.
@@ -188,78 +188,54 @@ The `updateJson` manager feed is stamped only with verified
 `AST_RELEASE_REPOSITORY=owner/repo` or a canonical GitHub `origin`. No URL
 is invented for unbound local builds.
 
-## R02 — Rich recovery dashboard and embedded static Python
+## AST Recovery v0.7 — no embedded Python
 
-AST now packages a **prebuilt and SHA256-pinned ARM64 musl static CPython** plus
-pinned pure-Python Rich dependencies from `manifest/python-runtime.json`.
-Host-only packaging requires `readelf` and `zstd`; the actual ARM64 interpreter
-is not executed during a cross-platform build. A physical recovery acceptance
-run is required before claiming device compatibility.
+The recovery frontend now uses POSIX shell with the already pinned `sqlite3`,
+`jq`, BusyBox and optional fzf. Run `sh /data/local/tmp/ast menu` for numbered
+menus; `fzf` is selected automatically for lists of 12+ items; `AST_USE_FZF=1` forces it and `AST_USE_FZF=0` disables it.
 
-The terminal stays primary. Use `sh /data/local/tmp/ast` to enter Zsh,
-`ast menu` for a Rich/fzf in-terminal dashboard, `ast modules` for KernelSU /
-Magisk / APatch state, `ast vector` for **read-only** SQLite inspection,
-`ast backups` for five verified Vector backups, `ast python` for the bundled
-interpreter, and `ast --safe` if Python or Zinit fails. `ast py2droid` is an
-optional diagnostic-only probe; no Py2Droid scripts or environments are automatically
-sourced. Exiting menus returns to the invoking terminal.
+The full static CPython distribution, Rich wheels and historical Python
+manager are intentionally **not shipped**. The shell-only module retains
+`ast shell`, `ast --safe`, Root Modules, Vector v5 offline inspection and
+confirmed recovery mutations, plus WAL-consistent Vector backup and restore
+with verified source metadata. For unknown Vector schema versions, writes
+fail closed. SELinux metadata must be independently verified for backups
+and restores; missing capability prevents an unsafe operation.
 
-Backend rules: use `ksud module` only if its native executable is available;
-otherwise require recovery-mode confirmation for filesystem `disable` / `remove`
-markers. No implicit bootloop rescue or silent enabling/disabling. Vector
-database editing and scopes are **out of R02**, reserved for the qualified R03
-schema-specific implementation. Unknown SQLite layouts remain read-only.
+Vector writes and restores must be performed in an actual recovery session,
+with root access, a real TTY and exact typed confirmation. Pre-write backups
+are verified before SQLite transactions. Vector `scope-set` supports one or more validated targets, or `NONE` to clear one Android user scope.
 
-Vector backups default to `/data/adb/arm64-static-tools/backups`; an existing
-secured `/data/local/tmp/lspd-backups` can be selected using the
-`AST_BACKUPS` environment variable. SQLite snapshots use the backup API, not
-raw WAL-file copies. Restore requires real recovery and an explicit typed
-confirmation, and retains the original configuration as a rollback directory.
+The CI build verifies locked tools, uses host-only Python for packaging/tests,
+and must produce a ZIP without any embedded Python interpreter/manager.
+A successful hosted build does **not** imply device/recovery qualification.
+See `docs/SHELL_RECOVERY.md` for the current safety and acceptance contract.
 
-See [R02 design and validation](docs/RECOVERY_R02.md).
+### Optional Py2Droid auto-environment (without embedded Python)
 
-## R03 — Version-qualified offline Vector edits
+When a safe installation exists under `/data/adb/py2droid`, AST automatically
+exports Py2Droid's `PYTHONHOME`, `PYTHONUSERBASE`, additional binary/library
+paths and CA bundle (if present). AST's own static binaries, HOME, TMPDIR and
+XDG state retain priority. `ast python ...` runs Py2Droid on demand;
+`ast py2droid status|doctor` reports availability and checks its runtime.
+Upstream `env.sh` and user `.shrc` are not sourced as root; recovery ABI
+compatibility must be verified on the actual device. `ast --safe` bypasses it.
 
-`ast vector` launches an in-terminal Rich/fzf menu, preserving Zsh and the
-existing `ast vector list` read-only inspection. From recovery, a verified
-Vector **v5** database supports confirmed module enable/disable and per-user
-scope add/remove/set. Every edit creates and verifies a consistent Vector
-configuration backup *before* opening a writable transaction. Other Vector or
-LSPosed schema versions remain read-only, not forcibly migrated. See
-[docs/RECOVERY_R03.md](docs/RECOVERY_R03.md) for safety, limitations and
-physical recovery qualification gates.
+The normal numbered menu includes recovery shell, root rescue, Vector,
+verified backup selection, diagnostics and tools/settings. `ast doctor --json`
+and `ast doctor --export /private/new/path.json` are supported.
 
-The module's ZIP is verified by `scripts/verify_module_zip.py` at packaging
-time. The static Python distribution is still sourced only from exact SHA-256
-pinned upstream archives. No third-party native interpreter is required.
+## R05: recovery-native boot evidence
 
-## R04 — Opt-in PitchBlack Nerd Mono theme
+After a failed Android boot, enter recovery and run `sh /data/local/tmp/ast bootdiag collect`.
+The collector distinguishes current recovery kernel output from retained previous-kernel and Android logs.
+Use `ast bootdiag list`, `ast bootdiag verify REPORT_ID`, and `ast bootdiag summary REPORT_ID`.
+There is no Python dependency, automatic upload, mount, flash, log clearing, or historical boot attribution.
+See [R05 diagnostics and qualification](docs/RECOVERY_R05.md).
 
-AST can build a **separate** GUI-terminal font theme from a user-supplied PBRP
-base theme ZIP and a licensed Nerd Font Mono TTF; it does **not** install
-fonts, modify the recovery image or download a font. The dedicated host
-command is `python3 scripts/build_pbrp_nerd_theme.py --help`.
-The recovery command `ast font doctor|sample|confirm|reset` can guide manual
-qualification of Powerline glyphs; unverified recovery terminals retain the
-compact ASCII-safe prompt. See [R04 guide](docs/RECOVERY_R04.md).
-
-The Toybox lock now uses the immutable 0.8.14 release directory with the
-previously approved exact executable digest instead of the mutable `/latest/`
-URL. CI continues to refuse any checksum drift.
-
-## Exact-lock CI and duplicate event prevention
-
-CI packages the **committed** lock, without running `make update` in a PR.
-The package workflow runs on pull requests for feature branches, and on `push`
-only after changes reach the default `master` branch; feature-branch pushes do
-not start a second copy of the same workflow. Superseded runs for the same PR
-are cancelled; a cancelled run is not a pass. The weekly report job remains
-separate from release qualification.
-
-`7zz` is intentionally source-bound to the verified GitHub commit
-`5ea67098a9bf2e32d6a85ef9775a19bf147b6285`, not upstream `main`.
-The reviewed executable digest is `265e45b5847392c0cd97a84acb6b3f9933c3e43d698fb5a2979f5e9a80c05758`,
-size 3,105,552 bytes, matching the observed CI download and upstream Git blob.
-`make fetch` must still verify that exact SHA and the ARM64 static ELF properties.
-`make update` is a distinct, explicit metadata-discovery operation; future
-source changes require another reviewed source lock commit.
+R05 preserves the entire 31-tool lock and all six pinned plugin trees. Normally
+`make package` fetches original locked inputs. For an offline rebuild only,
+`AST_VERIFIED_RECOVERY_ARTIFACT=/absolute/path/to/verified-artifact.zip make package`
+accepts the single historical Actions artifact pinned in `manifest/verified-recovery-input.json`,
+rechecks all ARM64 executable digests and ELF properties, and replaces the old
+runtime with the current shell source. Historical CI is not current CI acceptance.

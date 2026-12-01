@@ -25,39 +25,96 @@ if [ "${AST_FORCE_RECOVERY:-0}" = 1 ] || [ -e /sbin/recovery ] || [ -e /twres ] 
 AST_STATE=/data/adb/arm64-static-tools
 if [ "$(id -u 2>/dev/null)" != 0 ] && [ -n "${AST_TEST_STATE:-}" ]; then AST_STATE=$AST_TEST_STATE; fi
 if [ -L "$AST_STATE" ]; then ast_die "Unsafe state symlink refused"; fi
-if [ ! -d "$AST_STATE" ]; then mkdir -m 700 -p "$AST_STATE" 2>/dev/null || ast_die "Cannot initialize writable state at $AST_STATE"; fi
+if [ ! -d "$AST_STATE" ]; then mkdir -p "$AST_STATE" 2>/dev/null || ast_die "Cannot initialize writable state at $AST_STATE"; fi
 chmod 700 "$AST_STATE" 2>/dev/null || :
 AST_HOME=$AST_STATE/home
 AST_ZDOTDIR=$AST_STATE/zsh
 AST_CACHE=$AST_STATE/cache
 AST_TMP=$AST_STATE/tmp
-AST_PYTHON=$AST_ROOT/ast/runtime/python/bin/python3
 for p in "$AST_HOME" "$AST_ZDOTDIR" "$AST_CACHE" "$AST_TMP"; do
   [ ! -L "$p" ] || ast_die "Unsafe state symlink $p"
-  if [ ! -d "$p" ]; then mkdir -m 700 -p "$p" || ast_die "Cannot create $p"; fi
+  if [ ! -d "$p" ]; then mkdir -p "$p" || ast_die "Cannot create $p"; fi
   chmod 700 "$p" 2>/dev/null || :
 done
-# Keep the recovery shell independent of Py2Droid and systemless mounts.
-PATH="$AST_ROOT/ast/runtime/python/bin:$AST_ROOT/system/bin:/sbin:/system/bin:/system/xbin:/bin:/usr/bin"
+# The AST toolchain remains primary; verified Py2Droid paths are supplemental.
+PATH="$AST_ROOT/system/bin:/sbin:/system/bin:/system/xbin:/bin:/usr/bin"
 HOME=$AST_HOME
 ZDOTDIR=$AST_ZDOTDIR
 XDG_CONFIG_HOME=$AST_STATE/config
 XDG_CACHE_HOME=$AST_CACHE
 XDG_DATA_HOME=$AST_STATE/share
 TMPDIR=$AST_TMP
-PYTHONHOME="$AST_ROOT/ast/runtime/python"
-PYTHONPATH="$AST_ROOT/ast/runtime/python/site-packages"
-PYTHONNOUSERSITE=1
-PYTHONDONTWRITEBYTECODE=1
-PYTHONSAFEPATH=1
-export AST_ROOT AST_STATE AST_HOME AST_ZDOTDIR AST_CACHE AST_MODE AST_PYTHON PATH HOME ZDOTDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME TMPDIR PYTHONHOME PYTHONPATH PYTHONNOUSERSITE PYTHONDONTWRITEBYTECODE PYTHONSAFEPATH
+export AST_ROOT AST_STATE AST_HOME AST_ZDOTDIR AST_CACHE AST_MODE PATH HOME ZDOTDIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME TMPDIR
 if [ -z "${TERM:-}" ]; then TERM=vt100; export TERM; fi
+
+# Py2Droid is an optional *external* Android CPython environment. Read its
+# canonical layout but NEVER source env.sh: upstream's loader also sources
+# user-controlled .shrc and changes HOME, XDG and TMPDIR as root. Preserve
+# the recovery state and primary static utilities. Activation does not execute
+# Python (ABI/linker qualification is an explicit diagnostic/device gate).
+ast_py2droid_activate() {
+  # Do not inherit unrelated host Python configuration into the root shell.
+  unset PYTHONHOME PYTHONUSERBASE PYTHONPATH PYTHONSTARTUP
+  AST_PY2DROID_STATUS=absent
+  AST_PY2DROID_ROOT=/data/adb/py2droid
+  # Isolated host fixtures only. Root cannot redirect trusted Py2Droid paths.
+  if [ "$(id -u 2>/dev/null)" != 0 ] && [ -n "${AST_TEST_ROOT:-}" ] && [ -n "${AST_TEST_PY2DROID_ROOT:-}" ]; then
+    AST_PY2DROID_ROOT=$AST_TEST_PY2DROID_ROOT
+  fi
+  export AST_PY2DROID_STATUS AST_PY2DROID_ROOT
+  if [ "${AST_SAFE:-0}" = 1 ] || [ "${1:-}" = safe ] || [ "${1:-}" = --safe ]; then
+    AST_PY2DROID_STATUS=safe-disabled
+    return 0
+  fi
+  [ -e "$AST_PY2DROID_ROOT" ] || return 0
+  for dir in "$AST_PY2DROID_ROOT" "$AST_PY2DROID_ROOT/usr" "$AST_PY2DROID_ROOT/usr/bin" "$AST_PY2DROID_ROOT/usr/lib"; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] || { AST_PY2DROID_STATUS=unsafe-layout; return 0; }
+  done
+  [ -x "$AST_PY2DROID_ROOT/usr/bin/python3" ] || { AST_PY2DROID_STATUS=incomplete; return 0; }
+  # Some upstream Python installations use python3 -> python3.x aliases;
+  # allow those only when a trusted shipped BusyBox resolves them in-tree.
+  if [ -L "$AST_PY2DROID_ROOT/usr/bin/python3" ]; then
+    [ -x "$AST_ROOT/system/bin/busybox" ] && [ ! -L "$AST_ROOT/system/bin/busybox" ] || { AST_PY2DROID_STATUS=unsafe-alias; return 0; }
+    resolved=$("$AST_ROOT/system/bin/busybox" readlink -f "$AST_PY2DROID_ROOT/usr/bin/python3" 2>/dev/null) || { AST_PY2DROID_STATUS=unsafe-alias; return 0; }
+    case "$resolved" in "$AST_PY2DROID_ROOT"/usr/bin/python3*)
+      [ -f "$resolved" ] && [ ! -L "$resolved" ] && [ -x "$resolved" ] || { AST_PY2DROID_STATUS=unsafe-alias; return 0; } ;;
+      *) AST_PY2DROID_STATUS=unsafe-alias; return 0;;
+    esac
+  fi
+  if [ -e "$AST_PY2DROID_ROOT/.local" ] && [ -L "$AST_PY2DROID_ROOT/.local" ]; then
+    AST_PY2DROID_STATUS=unsafe-layout; return 0
+  fi
+  if [ -e "$AST_PY2DROID_ROOT/.local/bin" ] && [ ! -d "$AST_PY2DROID_ROOT/.local/bin" ]; then
+    AST_PY2DROID_STATUS=unsafe-layout; return 0
+  fi
+  if [ -L "$AST_PY2DROID_ROOT/.local/bin" ]; then
+    AST_PY2DROID_STATUS=unsafe-layout; return 0
+  fi
+  PYTHONHOME="$AST_PY2DROID_ROOT/usr"
+  PYTHONUSERBASE="$AST_PY2DROID_ROOT/.local"
+  XDG_BIN_HOME="$AST_PY2DROID_ROOT/.local/bin"
+  PIP_ROOT_USER_ACTION=ignore
+  if [ -f "$PYTHONHOME/etc/ssl/cacert.pem" ] && [ ! -L "$PYTHONHOME/etc/ssl/cacert.pem" ]; then
+    SSL_CERT_FILE="$PYTHONHOME/etc/ssl/cacert.pem"
+    export SSL_CERT_FILE
+  fi
+  # AST system/bin remains ahead of Py2Droid, including in recovery.
+  PATH="$AST_ROOT/system/bin:$PYTHONHOME/bin:$XDG_BIN_HOME:/sbin:/system/bin:/system/xbin:/bin:/usr/bin"
+  LD_LIBRARY_PATH="$PYTHONHOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  AST_PY2DROID_STATUS=available-unprobed
+  export PATH LD_LIBRARY_PATH PYTHONHOME PYTHONUSERBASE XDG_BIN_HOME PIP_ROOT_USER_ACTION AST_PY2DROID_STATUS
+}
+ast_py2droid_activate "${1:-}"
 # Explicit test probe, never used in installed module.
-if [ "${AST_TEST_PRINT_ENV:-0}" = 1 ]; then printf 'AST_ROOT=%s\nAST_MODE=%s\nHOME=%s\nZDOTDIR=%s\nPATH=%s\n' "$AST_ROOT" "$AST_MODE" "$HOME" "$ZDOTDIR" "$PATH"; exit 0; fi
+if [ "${AST_TEST_PRINT_ENV:-0}" = 1 ]; then
+  printf 'AST_ROOT=%s\nAST_MODE=%s\nHOME=%s\nZDOTDIR=%s\nPATH=%s\nPY2DROID=%s\nPYTHONHOME=%s\nPYTHONUSERBASE=%s\nTMPDIR=%s\n' "$AST_ROOT" "$AST_MODE" "$HOME" "$ZDOTDIR" "$PATH" "$AST_PY2DROID_STATUS" "${PYTHONHOME:-}" "${PYTHONUSERBASE:-}" "$TMPDIR"
+  exit 0
+fi
 
 ast_doctor() {
   printf 'AST Recovery doctor\nmode=%s\nroot=%s\nstate=%s\nterm=%s\n' "$AST_MODE" "$AST_ROOT" "$AST_STATE" "$TERM"
-  if [ -x "$AST_PYTHON" ]; then echo "OK   embedded static Python"; else echo "MISS embedded static Python (terminal still works)"; fi
+  echo "OK   shell-only AST Recovery (no embedded Python)"
+  printf 'Py2Droid: %s\n' "$AST_PY2DROID_STATUS"
   for tool in zsh busybox fzf jq lsd bat oh-my-posh; do
     if [ -x "$AST_ROOT/system/bin/$tool" ]; then printf 'OK   %s\n' "$tool"; else printf 'MISS %s\n' "$tool"; fi
   done
@@ -72,6 +129,7 @@ ast_shell() {
     if [ "${AST_SAFE:-0}" = 1 ]; then exec "$AST_ROOT/system/bin/zsh" -f -i; fi
     if [ -L "$AST_ZDOTDIR/.zshrc" ]; then ast_die "Unsafe Zsh profile symlink"; fi
     if [ ! -f "$AST_ZDOTDIR/.zshrc" ]; then
+      # shellcheck disable=SC2016 # Write Zsh source, not current values.
       ( umask 077; printf '%s\n' '[[ -r "$AST_ROOT/ast/zshrc" ]] && source "$AST_ROOT/ast/zshrc"' > "$AST_ZDOTDIR/.zshrc" ) || ast_die "Cannot initialize Zsh profile"
       chmod 600 "$AST_ZDOTDIR/.zshrc" 2>/dev/null || :
     fi
@@ -82,17 +140,14 @@ ast_shell() {
   exec sh
 }
 
-ast_python() {
-  [ -x "$AST_PYTHON" ] && [ -f "$AST_ROOT/ast/manager/main.py" ] || {
-    ast_err 'Embedded Python / Rich dashboard unavailable; Zsh and CLI remain functional'
+ast_frontend() {
+  script="$AST_ROOT/ast/shell/frontend.sh"
+  [ -f "$script" ] && [ ! -L "$script" ] && [ ! -L "$AST_ROOT/ast/shell" ] || {
+    ast_err 'Trusted shell frontend unavailable; Zsh and safe shell remain functional'
     return 127
   }
-  [ ! -L "$AST_ROOT/ast/runtime" ] && [ ! -L "$AST_ROOT/ast/runtime/python" ] && \
-  [ ! -L "$AST_ROOT/ast/manager" ] && [ ! -L "$AST_PYTHON" ] && \
-  [ ! -L "$AST_ROOT/ast/manager/main.py" ] || {
-    ast_err 'Unsafe Python / dashboard symlink refused'; return 126;
-  }
-  "$AST_PYTHON" -s "$AST_ROOT/ast/manager/main.py" "$@"
+  # Never source a writable profile; the frontend imports only installed AST shell files.
+  exec sh "$script" "$@"
 }
 
 if [ "$#" -eq 0 ]; then ast_shell; fi
@@ -101,15 +156,7 @@ case "$1" in
   --safe|safe) AST_SAFE=1; export AST_SAFE; shift; [ "$#" -eq 0 ] || ast_die 'safe takes no arguments'; ast_shell ;;
   doctor|--doctor)
     shift
-    if [ -x "$AST_PYTHON" ]; then
-      if ast_python doctor "$@"; then :
-      elif [ "$#" -eq 0 ]; then ast_doctor
-      else ast_die 'Structured diagnostics unavailable; no invalid JSON emitted'
-      fi
-    else
-      [ "$#" -eq 0 ] || ast_die 'Embedded Python unavailable for structured diagnostics'
-      ast_doctor
-    fi ;;
+    ast_frontend doctor "$@" ;;
   theme)
     shift
     case "${1:-list}" in
@@ -188,15 +235,23 @@ case "$1" in
         printf 'AST: %sd %s (restart shell)\n' "$action" "$plug" ;;
       *) ast_die 'Usage: ast plugins [list|enable NAME|disable NAME]' ;;
     esac ;;
-  menu|modules|vector|backups) cmd=$1; shift; ast_python "$cmd" "$@" ;;
-  python) shift; [ -x "$AST_PYTHON" ] || ast_die 'Embedded Python unavailable'; exec "$AST_PYTHON" "$@" ;;
+  menu|modules|vector|backups|bootdiag) cmd=$1; shift; ast_frontend "$cmd" "$@" ;;
+  python)
+    shift
+    [ "$AST_PY2DROID_STATUS" = available-unprobed ] || ast_die "Py2Droid unavailable ($AST_PY2DROID_STATUS); no embedded Python bundled"
+    exec "$PYTHONHOME/bin/python3" "$@" ;;
   py2droid)
     shift
-    [ "$#" -eq 0 ] || ast_die 'Py2Droid is diagnostic-only until external ABI/linker qualification'
-    [ -f /data/adb/py2droid/usr/bin/python3 ] && [ ! -L /data/adb/py2droid/usr/bin/python3 ] || ast_die 'Py2Droid unavailable'
-    ast_err 'Py2Droid detected, but recovery compatibility is not yet qualified'
-    ast_err 'No external interpreter or module scripts were executed'
-    ;;
+    case "${1:-status}" in
+      status) [ "$#" -le 1 ] || ast_die 'py2droid status takes no arguments'
+        printf 'Py2Droid: %s\n' "$AST_PY2DROID_STATUS"
+        [ "$AST_PY2DROID_STATUS" != available-unprobed ] || printf 'Python prefix: %s (runtime unprobed)\n' "$PYTHONHOME" ;;
+      doctor)
+        [ "$#" -eq 1 ] || ast_die 'py2droid doctor takes no arguments'
+        [ "$AST_PY2DROID_STATUS" = available-unprobed ] || ast_die 'Py2Droid unavailable or unsafe'
+        "$PYTHONHOME/bin/python3" -I -c 'import ssl, sqlite3, zlib, sys; print("AST_PY2DROID_RUNTIME_PASS",sys.version.split()[0])' || ast_die 'Py2Droid runtime not compatible in this environment' ;;
+      *) ast_die 'Usage: ast py2droid [status|doctor]' ;;
+    esac ;;
   --) shift; [ "$#" -gt 0 ] || ast_die 'Missing command after --'; exec "$@" ;;
-  *) ast_die 'Usage: ast [shell|safe|doctor|theme|font|plugins|menu|modules|vector|backups|python|py2droid|-- command...]' ;;
+  *) ast_die 'Usage: ast [shell|safe|doctor|theme|font|plugins|menu|modules|vector|backups|bootdiag|python|py2droid|-- command...]' ;;
 esac

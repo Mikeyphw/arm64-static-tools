@@ -1,3 +1,16 @@
+# ARM64 Static Tools v0.8.0 — AST Recovery R05
+
+- Consolidate audited v0.7 shell-only recovery, with the full 31-tool lock and six pinned offline plugin trees unchanged.
+- Collect private recovery boot evidence with bounded reads, explicit unavailable sources, verified manifests, and no unsupported prior-boot attribution.
+- Reproducible ZIP serialization and exact installation ZIP verification, including executable SHA-256 and source bytes.
+- Explicit offline rebuild from the verified prior Actions artifact; normal CI retains original locked-source downloads.
+- Device and hosted CI qualification are independently required; no release publication is implied.
+
+# ARM64 Static Tools v0.7.0 — audited shell-only handoff (historical)
+
+- Numbered shell recovery menus, root-module rescue, Vector v5 SQLite edits, verified backups and optional Py2Droid detection.
+- Historical Python source retained, no embedded Python or Rich in the installation ZIP.
+
 # ARM64 Static Tools v0.6.0 — AST Recovery R04 + exact-lock CI repair
 
 - Pin Toybox to its immutable upstream 0.8.14 binary URL, preserving the previously approved SHA-256, size, ELF identity and runtime validation. No silent repinning.

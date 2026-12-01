@@ -1,257 +1,146 @@
-"""R02 unit, failure-mode and trust-boundary tests (not device evidence)."""
+"""Current R02 compatibility: shell-only root manager, noninteractive safety,
+package inventory and no-Python runtime regression gates.
+"""
 from __future__ import annotations
-import importlib.util
-import json
 import os
-import shutil
-import sqlite3
-import stat
-import subprocess
-import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
-from unittest.mock import patch
-from zipfile import ZipFile, ZipInfo
+from shell_test_support import ShellFixture,ROOT
+import importlib.util
 
-ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'module/ast'))
-from manager import common, root_modules, vector, backups
+SPEC=importlib.util.spec_from_file_location('verify_ast_shell_zip',ROOT/'scripts/verify_module_zip.py')
+VERIFY=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(VERIFY)
 
-SPEC=importlib.util.spec_from_file_location('ast_package_python_runtime',ROOT/'scripts/package_python_runtime.py')
-RUNTIME=importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(RUNTIME)
+class ShellRootTests(ShellFixture):
+    def test_module_list(self):
+        r=self.cli('modules','list')
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertIn('example\tenabled',r.stdout)
 
-class R02Temp(unittest.TestCase):
-    def setUp(self):
-        self.work=tempfile.TemporaryDirectory();self.addCleanup(self.work.cleanup)
-        self.root=Path(self.work.name)
-        self.modules=self.root/'modules';self.modules.mkdir()
-        self.config=self.root/'lspd'/'config';self.config.mkdir(parents=True)
-        self.backups=self.root/'backups';self.backups.mkdir(mode=0o700)
-        self.module('first')
-    def module(self,name,disabled=False):
-        p=self.modules/name;p.mkdir()
-        (p/'module.prop').write_text(f'id={name}\nname={name.capitalize()}\nversion=1.2\ndescription=Test module\n')
-        if disabled:(p/'disable').touch()
-        return p
-    def db(self,name='modules.db',*,recognized=True):
-        p=self.config/name
-        c=sqlite3.connect(p)
-        if recognized:
-            c.execute('CREATE TABLE modules(module_pkg_name TEXT PRIMARY KEY, enabled INTEGER NOT NULL)')
-            c.execute("INSERT INTO modules VALUES('com.example.foo',1)")
-        else:c.execute('CREATE TABLE unknown(id INTEGER)')
-        c.commit();c.close();return p
+    def test_marker_writes_need_real_terminal(self):
+        r=self.cli('modules','disable','example')
+        self.assertEqual(r.returncode,2,r.stderr)
+        self.assertFalse((self.root/'modules/example/disable').exists())
 
-class RootModuleTests(R02Temp):
-    def test_list_matches_directories(self):
-        x=root_modules.list_modules(self.modules)
-        self.assertEqual([(m.identifier,m.name,m.disabled) for m in x],[('first','First',False)])
-    def test_module_id_validation(self):
-        for bad in ('../x','/data/adb','x/y','x\n','', '.','..'):
-            with self.subTest(bad=bad),self.assertRaises(common.Refused):common.require_id(bad)
-    def test_disable_enable_marker_fallback(self):
-        self.assertEqual(root_modules.change_module(self.modules,'first','disable',confirmed=True,recovery_check=False,use_native=False),'recovery-marker')
-        self.assertTrue((self.modules/'first/disable').exists())
-        root_modules.change_module(self.modules,'first','enable',confirmed=True,recovery_check=False,use_native=False)
-        self.assertFalse((self.modules/'first/disable').exists())
-    def test_stage_remove_and_undo(self):
-        root_modules.change_module(self.modules,'first','remove',confirmed=True,recovery_check=False,use_native=False)
-        self.assertTrue((self.modules/'first/remove').exists())
-        root_modules.change_module(self.modules,'first','undo-remove',confirmed=True,recovery_check=False,use_native=False)
-        self.assertFalse((self.modules/'first/remove').exists())
-    def test_confirmation_required(self):
-        with self.assertRaisesRegex(common.Refused,'confirmation'):
-            root_modules.change_module(self.modules,'first','disable',recovery_check=False)
-        self.assertFalse((self.modules/'first/disable').exists())
-    def test_recovery_required_even_if_env_says_recovery(self):
-        with patch.dict(os.environ,{'AST_MODE':'recovery'}), self.assertRaisesRegex(common.Refused,'verified recovery'):
-            root_modules.change_module(self.modules,'first','disable',confirmed=True,use_native=False)
-    def test_symlink_marker_not_removed(self):
-        p=self.modules/'first/disable';p.symlink_to(self.root/'target')
-        with self.assertRaises(common.Refused):
-            root_modules.change_module(self.modules,'first','enable',confirmed=True,recovery_check=False,use_native=False)
     def test_symlink_module_skipped(self):
-        (self.modules/'bad').symlink_to(self.modules/'first')
-        self.assertEqual(len(root_modules.list_modules(self.modules)),1)
-    def test_malformed_identity_skipped(self):
-        (self.modules/'first/module.prop').write_text('id=evil\n')
-        self.assertEqual(root_modules.list_modules(self.modules),[])
-    def test_invalid_marker_action_refuses(self):
-        with self.assertRaises(common.Refused):
-            root_modules.change_module(self.modules,'first','rm -rf',confirmed=True,recovery_check=False)
-    def test_native_failure_no_fallback(self):
-        fake=self.root/'fake-ksud';fake.write_text('#!/bin/sh\nexit 3\n');fake.chmod(0o755)
-        with patch.object(root_modules,'native_ksu',return_value=fake), patch.object(root_modules,'KSU_MODULE_ROOT',self.modules):
-            with self.assertRaisesRegex(common.Refused,'native operation failed'):
-                root_modules.change_module(self.modules,'first','disable',confirmed=True,recovery_check=False)
-        self.assertFalse((self.modules/'first/disable').exists())
+        (self.root/'modules/evil').symlink_to(self.root/'modules/example')
+        r=self.cli('modules','list')
+        self.assertNotIn('evil',r.stdout)
 
-class VectorTests(R02Temp):
-    def test_recognized_schema_read_only(self):
-        path=self.db()
-        before=path.read_bytes()
-        result=vector.inspect_db(path)
-        self.assertTrue(result['read_only']);self.assertEqual(result['modules'][0]['package'],'com.example.foo')
-        self.assertEqual(path.read_bytes(),before)
-    def test_unrecognized_schema_refuses_guessing(self):
-        path=self.db(recognized=False)
-        d=vector.inspect_db(path)
-        self.assertEqual(d['modules'],[]);self.assertFalse(d['schema_recognized'])
-    def test_corrupt_sqlite_refuses(self):
-        p=self.config/'bad.db';p.write_bytes(b'not sqlite')
-        with self.assertRaises(common.Refused):vector.inspect_db(p)
-    def test_symlink_database_refuses(self):
-        path=self.db();(self.config/'link.db').symlink_to(path)
-        with self.assertRaises(common.Refused):vector.databases(self.config)
-    def test_wal_state_is_observed_without_mutating(self):
-        p=self.config/'live.db'
-        con=sqlite3.connect(p)
-        con.execute('PRAGMA journal_mode=WAL')
-        con.execute('CREATE TABLE modules(module_pkg_name TEXT PRIMARY KEY, enabled INTEGER)')
-        con.commit()
-        con.execute("INSERT INTO modules VALUES('com.example.wal',1)");con.commit()
-        try:
-            result=vector.inspect_db(p)
-            self.assertEqual(result['modules'][0]['package'],'com.example.wal')
-        finally:con.close()
+    def test_module_name_traversal_refused(self):
+        r=self.cli('modules','disable','../other')
+        self.assertEqual(r.returncode,2)
 
-class BackupTests(R02Temp):
-    def test_create_verify_snapshot(self):
-        self.db();(self.config/'settings.json').write_text('{"enabled":true}')
-        dst=backups.create_backup(self.config,self.backups,check_recovery=False)
-        self.assertEqual(len(backups.verify_backup(dst)['files']),2)
-        self.assertEqual(len(backups.list_backups(self.backups)),1)
-    def test_restore_keeps_original(self):
-        self.db();(self.config/'readme.txt').write_text('before')
-        snap=backups.create_backup(self.config,self.backups,check_recovery=False)
-        (self.config/'readme.txt').write_text('modified')
-        rollback=backups.restore_backup(snap,self.config,confirmed=True,check_recovery=False)
-        self.assertEqual((self.config/'readme.txt').read_text(),'before')
-        self.assertEqual((rollback/'readme.txt').read_text(),'modified')
-    def test_refuse_unconfirmed_restore(self):
-        self.db();snap=backups.create_backup(self.config,self.backups,check_recovery=False)
-        with self.assertRaisesRegex(common.Refused,'confirmation'):
-            backups.restore_backup(snap,self.config,check_recovery=False)
-    def test_corrupted_backup_is_detected(self):
-        (self.config/'notes').write_text('hello')
-        p=backups.create_backup(self.config,self.backups,check_recovery=False)
-        (p/'config/notes').write_text('tampered')
-        with self.assertRaises(common.Refused):backups.verify_backup(p)
-    def test_unsafe_source_symlink(self):
-        (self.config/'x').symlink_to('/etc/passwd')
-        with self.assertRaises(common.Refused):backups.create_backup(self.config,self.backups,check_recovery=False)
-    def test_retention_after_success(self):
-        (self.config/'notes').write_text('hello')
-        results=[]
-        for i in range(6):
-            results.append(backups.create_backup(self.config,self.backups,check_recovery=False))
-        self.assertEqual(len(backups.list_backups(self.backups)),5)
-        self.assertTrue(results[-1].is_dir())
-    def test_no_rotation_on_failed_new_backup(self):
-        (self.config/'notes').write_text('hello')
-        old=backups.create_backup(self.config,self.backups,check_recovery=False)
-        (self.config/'evil').symlink_to('/etc/passwd')
-        with self.assertRaises(common.Refused):backups.create_backup(self.config,self.backups,check_recovery=False)
-        self.assertTrue(old.exists())
-    def test_unsafe_backup_manifest_path_refused(self):
-        (self.config/'notes').write_text('hello')
-        old=backups.create_backup(self.config,self.backups,check_recovery=False)
-        p=old/'manifest.json';d=json.loads(p.read_text());d['files']['../escape']=d['files']['notes'];p.write_text(json.dumps(d))
-        with self.assertRaises(common.Refused):backups.verify_backup(old)
-    def test_root_is_private(self):
-        self.backups.chmod(0o777)
-        (self.config/'notes').write_text('hello')
-        with self.assertRaises(common.Refused):backups.create_backup(self.config,self.backups,check_recovery=False)
-    def test_sqlite_backup_wal_consistency(self):
-        p=self.config/'state.db';c=sqlite3.connect(p);c.execute('PRAGMA journal_mode=WAL')
-        c.execute('CREATE TABLE a(x INTEGER)');c.commit();c.execute('INSERT INTO a VALUES(5)');c.commit()
-        try:
-            snap=backups.create_backup(self.config,self.backups,check_recovery=False)
-            check=sqlite3.connect(snap/'config/state.db')
-            self.assertEqual(check.execute('SELECT x FROM a').fetchone()[0],5)
-            check.close()
-            self.assertFalse((snap/'config/state.db-wal').exists())
-        finally:c.close()
+    def test_bad_metadata_identity_skipped(self):
+        (self.root/'modules/example/module.prop').write_text('id=incorrect\n')
+        r=self.cli('modules','list')
+        self.assertNotIn('example',r.stdout)
 
-class RuntimeTests(unittest.TestCase):
-    def test_pinned_runtime_lock(self):
-        d=RUNTIME.load_lock();self.assertEqual(len(d['wheels']),4)
-        self.assertIn('+static-full.tar.zst',d['python']['asset'])
-        self.assertEqual(len(d['python']['sha256']),64)
-    def test_reject_dynamic_runtime(self):
-        # Using a temporary synthetic manifest to exercise the strict suffix.
-        with tempfile.TemporaryDirectory() as t:
-            p=Path(t)/'lock.json';d=RUNTIME.load_lock();d['python']['asset']=d['python']['asset'].replace('+static','')
-            p.write_text(json.dumps(d))
-            with patch.object(RUNTIME,'LOCK',p),self.assertRaises(RUNTIME.Refused):RUNTIME.load_lock()
-    def test_reject_bad_wheel_digest(self):
-        with tempfile.TemporaryDirectory() as t:
-            z=Path(t)/'bad.whl'
-            with ZipFile(z,'w') as f:f.writestr('../escape','oops')
-            with self.assertRaises(RUNTIME.Refused):RUNTIME.install_wheel(z,Path(t)/'site')
-    def test_elf_arch(self):
-        with tempfile.TemporaryDirectory() as t:
-            p=Path(t)/'elf';p.write_bytes(b'not-elf')
-            with self.assertRaises(RUNTIME.Refused):RUNTIME.verify_elf(p)
-    def test_missing_offline_runtime_fails_closed(self):
-        with tempfile.TemporaryDirectory() as t:
-            p=Path(t);dst=p/'out';cache=p/'cache'
-            r=subprocess.run([sys.executable,str(ROOT/'scripts/package_python_runtime.py'),
-                 '--out',str(dst),'--cache',str(cache),'--offline'],capture_output=True,text=True)
-            self.assertNotEqual(r.returncode,0)
-            self.assertIn('AST_RUNTIME_REFUSED',r.stderr+r.stdout)
-    def test_no_runtime_network_in_recovery_launcher(self):
+    def test_noninteractive_main_menu_refused(self):
+        r=self.cli('menu')
+        self.assertEqual(r.returncode,2)
+        self.assertIn('Interactive terminal required',r.stderr)
+
+    def test_plain_shell_doctor(self):
+        r=self.cli('doctor')
+        self.assertEqual(r.returncode,0)
+        self.assertIn('no Python',r.stdout)
+
+    def test_frontend_sources_only_trusted_shell_code(self):
+        s=(ROOT/'module/ast/shell/frontend.sh').read_text()
+        self.assertNotIn('eval ',s)
+        self.assertIn('[ ! -L "$file" ]',s)
+        self.assertIn('ast_paths',s)
+
+    def test_recovery_entrypoint_is_python_free(self):
         s=(ROOT/'module/ast/entrypoint.sh').read_text()
-        self.assertIn('ast_python()',s)
-        self.assertNotIn('curl ',s);self.assertNotIn('wget ',s)
-        self.assertNotIn('pip install',s)
+        self.assertIn('ast_frontend()',s)
+        self.assertNotIn('ast_python()',s)
+        self.assertIn('PY2DROID',s)
+        self.assertNotIn('ast/runtime/python',s)
+        self.assertNotIn('curl ',s)
+        self.assertNotIn('wget ',s)
 
-class CLITests(R02Temp):
-    def test_doctor_plain_json_without_optional_rich(self):
-        p=ROOT/'module/ast/manager/main.py'
-        env=os.environ.copy();env['TERM']='dumb';env['NO_COLOR']='1';env['AST_MODE']='recovery'
-        r=subprocess.run([sys.executable,str(p),'--config',str(self.config),'--backups',str(self.backups),'doctor','--json'],capture_output=True,text=True,env=env)
-        self.assertEqual(r.returncode,0,msg=r.stderr)
-        d=json.loads(r.stdout)
-        self.assertFalse(d['color']);self.assertFalse(d['vector_writes_enabled'])
-    def test_menu_requires_terminal(self):
-        p=ROOT/'module/ast/manager/main.py'
-        r=subprocess.run([sys.executable,str(p),'--config',str(self.config),'menu'],
-                         stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=10)
-        self.assertEqual(r.returncode,2);self.assertIn('TTY unavailable',r.stderr)
-    def test_menu_refuses_real_stdin_tty_with_redirected_stdout(self):
-        # Regression for native Devtool run in interactive Termux: capture_output
-        # creates a stdout PIPE but otherwise inherits the foreground TTY.
-        master,slave=os.openpty()
-        try:
-            p=ROOT/'module/ast/manager/main.py'
-            r=subprocess.run([sys.executable,str(p),'--config',str(self.config),'menu'],
-                             stdin=slave,capture_output=True,text=True,timeout=10)
-        finally:
-            os.close(slave);os.close(master)
-        self.assertEqual(r.returncode,2);self.assertIn('TTY unavailable',r.stderr)
-    def test_module_picker_refuses_redirected_stdout_with_stdin_tty(self):
-        master,slave=os.openpty()
-        try:
-            p=ROOT/'module/ast/manager/main.py'
-            r=subprocess.run([sys.executable,str(p),'--config',str(self.config),
-                              '--modules',str(self.modules),'modules','disable'],
-                             stdin=slave,capture_output=True,text=True,timeout=10)
-        finally:
-            os.close(slave);os.close(master)
-        self.assertEqual(r.returncode,2);self.assertIn('TTY unavailable',r.stderr)
-    def test_posix_recovery_shell(self):
-        subprocess.run(['sh','-n',str(ROOT/'module/ast/entrypoint.sh')],check=True)
-    def test_packaging_excludes_host_bytecode(self):
+    def test_offline_recovery_applets_are_pinned_to_busybox(self):
+        common=(ROOT/'module/ast/shell/common.sh').read_text()
+        front=(ROOT/'module/ast/shell/frontend.sh').read_text()
+        self.assertIn('ast_recovery_applets()',common)
+        for applet in ('stat','find','cp','sha256sum','mktemp','mkdir','rmdir','sort','date','id'):
+            self.assertIn(f'{applet}() {{ "$AST_BIN/busybox" {applet} "$@"; }}',common)
+        self.assertIn('ast_recovery_applets || exit 2',front)
+
+    def test_packaging_excludes_python_and_rich(self):
         sh=(ROOT/'scripts/package.sh').read_text()
-        self.assertIn('name __pycache__',sh)
-        self.assertIn("-name '*.pyc'",sh)
-        purity=(ROOT/'scripts/check_repo_purity.py').read_text()
-        self.assertIn('".pyc"',purity)
-    def test_doc_preserves_terminal(self):
-        readme=(ROOT/'README.md').read_text().lower();self.assertIn('terminal stays primary',readme)
-        self.assertIn('ast --safe',readme)
+        self.assertNotIn('package_python_runtime.py --out',sh)
+        self.assertIn('rm -rf "$STAGE/ast/runtime" "$STAGE/ast/manager"',sh)
+        verify=(ROOT/'scripts/verify_module_zip.py').read_text()
+        self.assertIn('Obsolete Python runtime/manager',verify)
+
+    def test_zip_validator_rejects_legacy_runtime_and_missing_jq(self):
+        # Exercise the production verifier with a separately authored tiny lock.
+        # Never represent these synthetic fixture bytes as the ARM64 package.
+        import hashlib
+        import json
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'source'; root.mkdir()
+            shutil.copytree(ROOT/'module',root/'module')
+            (root/'manifest').mkdir()
+            tools=[{**row,'size':7,'sha256':hashlib.sha256(b'fixture').hexdigest()} for row in VERIFY.LOCKED['tools']]
+            lock=json.dumps({**VERIFY.LOCKED,'tools':tools}).encode()
+            (root/'manifest/lock.json').write_bytes(lock)
+            sources=(ROOT/'manifest/sources.json').read_bytes()
+            (root/'manifest/sources.json').write_bytes(sources)
+            plugins=json.loads((ROOT/'manifest/plugins.json').read_text())
+            (root/'manifest/plugins.json').write_text(json.dumps(plugins))
+            required={p:b'fixture' for p in VERIFY.REQUIRED}
+            for p in (root/'module').rglob('*'):
+                if p.is_file() and 'manager' not in p.parts and 'runtime' not in p.parts:
+                    required[p.relative_to(root/'module').as_posix()]=p.read_bytes()
+            meta='system/etc/arm64-static-tools/'
+            required[meta+'lock.json']=lock
+            required[meta+'sources.json']=sources
+            required[meta+'provenance.json']=json.dumps({'schema':1,'architecture':'arm64','tools':tools}).encode()
+            plugin_records=[]
+            for pin in plugins['plugins']:
+                prefix='ast/zinit/' if pin['name']=='zinit' else 'ast/plugins/'+pin['name']+'/'
+                if not any(n.startswith(prefix) for n in required):
+                    required[prefix+'entry.zsh']=b'fixture'
+                plugin_records.append({'name':pin['name'],'source':pin['repo'],'commit':pin['commit'],'tree':pin['tree'],'files':sum(n.startswith(prefix) for n in required),'archiveSha256':'a'*64})
+            required['ast/plugins-provenance.json']=json.dumps(plugin_records).encode()
+            plugin_files={n:hashlib.sha256(b).hexdigest() for n,b in required.items() if n.startswith(('ast/zinit/','ast/plugins/'))}
+            (root/'manifest/plugin-files.json').write_text(json.dumps({'schema':'ast.plugin-file-digests.v1','plugins_sha256':hashlib.sha256((root/'manifest/plugins.json').read_bytes()).hexdigest(),'files':plugin_files}))
+            path=Path(tmp)/'module.zip'
+            def write(files):
+                with zipfile.ZipFile(path,'w') as z:
+                    for name,data in files.items():
+                        info=zipfile.ZipInfo(name);info.create_system=3
+                        info.external_attr=(0o100755<<16)
+                        z.writestr(info,data)
+            write(required)
+            self.assertEqual(VERIFY.verify(path,root=root)['files'],len(required))
+            write({**required, next(iter(plugin_files)): b'tampered plugin'})
+            with self.assertRaisesRegex(VERIFY.Refused,'Pinned plugin file bytes mismatch'):
+                VERIFY.verify(path,root=root)
+            write({k:v for k,v in required.items() if k!='system/bin/jq'})
+            with self.assertRaisesRegex(VERIFY.Refused,'Missing required'):
+                VERIFY.verify(path,root=root)
+            write({k:v for k,v in required.items() if k!='system/bin/aria2c'})
+            with self.assertRaisesRegex(VERIFY.Refused,'Missing required'):
+                VERIFY.verify(path,root=root)
+            write({**required,'ast/runtime/python/bin/python3':b'bad'})
+            with self.assertRaisesRegex(VERIFY.Refused,'Obsolete Python'):
+                VERIFY.verify(path,root=root)
+            write({**required,'system/bin/jq':b'changed'})
+            with self.assertRaisesRegex(VERIFY.Refused,'Locked executable bytes/mode mismatch'):
+                VERIFY.verify(path,root=root)
+            write({**required,'ast/shell/bootdiag.sh':b'changed'})
+            with self.assertRaisesRegex(VERIFY.Refused,'Packaged source drift'):
+                VERIFY.verify(path,root=root)
+            write({**required,'system/bin/python3':b'bad'})
+            with self.assertRaisesRegex(VERIFY.Refused,'Unexpected embedded Python'):
+                VERIFY.verify(path,root=root)
 
 if __name__=='__main__':unittest.main()

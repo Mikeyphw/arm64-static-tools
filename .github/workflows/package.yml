@@ -37,7 +37,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Host prerequisites
-        run: sudo apt-get update && sudo apt-get install -y file binutils zip zstd
+        run: sudo apt-get update && sudo apt-get install -y file binutils zip zstd sqlite3 jq
       # One Make DAG means the phony check target executes exactly once.
       # package.sh still re-attests every locked ARM64 ELF via --mode locked.
       - name: Check source, verify locked ARM64 binaries and package
@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Host prerequisites
-        run: sudo apt-get update && sudo apt-get install -y file binutils zip zstd
+        run: sudo apt-get update && sudo apt-get install -y file binutils zip zstd sqlite3 jq
       - name: Check upstream prebuilt updates without publishing changed lock
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

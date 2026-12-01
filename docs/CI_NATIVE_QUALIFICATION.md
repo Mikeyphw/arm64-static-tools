@@ -8,7 +8,7 @@ single-run dependency tracking executes the `check` prerequisite once; the
 `package` recipe invokes `scripts/package.sh`, which executes
 `python3 scripts/fetch.py --mode locked --export-dir ... --provenance ...`.
 This preserves independent source checks, exact binary source SHA-256,
-ARM64/ELF/static qualification, plugin and static-Python packaging, module ZIP
+ARM64/ELF/static qualification, plugin and shell-only recovery packaging, module ZIP
 verification, and artifact upload. No `make update` or silent lock repin occurs.
 
 The update-report job continues to run only on schedule/manual dispatch. Feature
@@ -19,7 +19,7 @@ source-bound gate. `master` still receives push checks, including config changes
 
 This branch adds `config/delivery-required-ci.json` using Devtool's committed
 policy schema v1, bound to repository `Mikeyphw/arm64-static-tools`, PR base
-`feature/ast-recovery-ci-qualification-20261117`, event `pull_request`, and
+`master`, event `pull_request`, and
 *exact* workflow name `Package ARM64 module` / GitHub workflow ID `420937101`.
 It never treats workflow names, local tests, skipped jobs, or stale runs as
 sufficient proof. The native coordinator must independently inspect:
