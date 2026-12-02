@@ -14,10 +14,14 @@ standard manager-native feed, not an unattended updater or WebUI.
 - `scripts/release_metadata.py` verifies ZIP ID, version, versionCode, filename,
   update URL, archive members, and computes its SHA-256 digest.
 - The GitHub Actions stable-release workflow only runs by explicit dispatch;
-  no weekly build promotes code automatically.
+  no weekly build promotes code automatically. R06 splits `prepare` (read-only
+  candidate) from `publish` (same exact candidate, successful master CI and
+  operator-attested device acceptance). See [R06](RECOVERY_R06.md).
 - Release tags and artifact names are `v<version>` and
   `arm64-static-tools-<version>.zip`. Upload `update.json`, `changelog.md`,
   ZIP and SHA256 sidecar *before* publishing the previously drafted release.
+  R06 also includes `candidate.json`, `device-check.sh`, `integrity.json` and a
+  compact `qualification.json`; full device observations remain private.
 - Before a release, compare the previous stable feed's versionCode; it must be
   lower than the new code. Never replace an existing release tag.
 - Root managers read `version`, numeric `versionCode`, `zipUrl`, and `changelog`

@@ -5,6 +5,9 @@
 - Reproducible ZIP serialization and exact installation ZIP verification, including executable SHA-256 and source bytes.
 - Explicit offline rebuild from the verified prior Actions artifact; normal CI retains original locked-source downloads.
 - Device and hosted CI qualification are independently required; no release publication is implied.
+- R06: prepare an immutable candidate with an exact installed-runtime checker,
+  require distinct Android/recovery observations and explicit manual acceptance,
+  and publish only the verified candidate after exact master CI and draft readback.
 
 # ARM64 Static Tools v0.7.0 — audited shell-only handoff (historical)
 
