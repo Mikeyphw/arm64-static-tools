@@ -80,11 +80,12 @@ class ShellTests(unittest.TestCase):
         try:import yaml
         except ImportError:self.skipTest('PyYaml not installed; workflow YAML qualified in CI')
         y=yaml.safe_load((ROOT/'.github/workflows/release.yml').read_text())
-        self.assertIn('release',y['jobs'])
-        for step in y['jobs']['release']['steps']:
-            if 'run' in step:
-                with self.subTest(name=step['name']):
-                    subprocess.run(['bash','-n'],input=step['run'],text=True,check=True)
+        self.assertEqual(set(y['jobs']),{'dispatch-guard','prepare','publish'})
+        for name,job in y['jobs'].items():
+            for step in job['steps']:
+                if 'run' in step:
+                    with self.subTest(job=name,name=step['name']):
+                        subprocess.run(['bash','-n'],input=step['run'],text=True,check=True)
 
     def test_posix_shell_syntax(self):
         for f in ['module/ast/entrypoint.sh','module/ast/install-entrypoint.sh','module/service.sh','module/uninstall.sh','module/customize.sh','module/post-fs-data.sh']:

@@ -3,7 +3,7 @@
 check:
 	python3 scripts/verify_manifest.py
 	python3 scripts/check_repo_purity.py
-	python3 -m py_compile scripts/fetch.py scripts/verify_manifest.py scripts/check_repo_purity.py scripts/verify_module_zip.py scripts/build_pbrp_nerd_theme.py scripts/package_plugins.py scripts/recover_locked_inputs.py scripts/build_module_zip.py
+	python3 -m py_compile scripts/fetch.py scripts/verify_manifest.py scripts/check_repo_purity.py scripts/verify_module_zip.py scripts/build_pbrp_nerd_theme.py scripts/package_plugins.py scripts/recover_locked_inputs.py scripts/build_module_zip.py scripts/release_metadata.py scripts/release_candidate.py scripts/release_publish.py
 	@set -e; for script in scripts/package.sh scripts/install.sh; do bash -n "$$script"; done
 	@set -e; for script in module/customize.sh module/post-fs-data.sh module/service.sh module/uninstall.sh module/ast/entrypoint.sh module/ast/install-entrypoint.sh module/ast/shell/*.sh; do sh -n "$$script"; done
 	python3 -m unittest discover -s tests -p 'test_*.py' -v

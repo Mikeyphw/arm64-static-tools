@@ -239,3 +239,10 @@ R05 preserves the entire 31-tool lock and all six pinned plugin trees. Normally
 accepts the single historical Actions artifact pinned in `manifest/verified-recovery-input.json`,
 rechecks all ARM64 executable digests and ELF properties, and replaces the old
 runtime with the current shell source. Historical CI is not current CI acceptance.
+
+## R06 stable release and physical device acceptance
+
+The release workflow now prepares a read-only, source-bound candidate and publishes
+that exact ZIP only after independent post-merge CI and explicitly supplied physical
+Android/recovery acceptance. See [R06](docs/RECOVERY_R06.md) for the device checker,
+manual fixture tests, and guarded first-release workflow. No automatic publication.
