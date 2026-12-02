@@ -9,9 +9,9 @@ TARGET=/data/local/tmp/ast
 [ -f "$SOURCE" ] && [ ! -L "$SOURCE" ] || { echo 'AST: missing trusted launcher source' >&2; exit 1; }
 [ -d /data/local/tmp ] && [ ! -L /data/local/tmp ] || { echo 'AST: /data/local/tmp unavailable or unsafe' >&2; exit 1; }
 if [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
-  [ -f "$TARGET" ] && [ ! -L "$TARGET" ] && grep -q '^# AST_RECOVERY_ENTRYPOINT_V1$' "$TARGET" || {
+  if ! { [ -f "$TARGET" ] && [ ! -L "$TARGET" ] && grep -q '^# AST_RECOVERY_ENTRYPOINT_V1$' "$TARGET"; }; then
     echo 'AST: existing /data/local/tmp/ast is not AST-owned, refusing overwrite' >&2; exit 1;
-  }
+  fi
 fi
 STAGE=/data/local/tmp/.ast-stage-$$
 ( umask 077; mkdir "$STAGE" ) || { echo 'AST: cannot reserve private staging directory' >&2; exit 1; }

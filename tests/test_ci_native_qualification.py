@@ -16,7 +16,7 @@ class NativePolicyTests(unittest.TestCase):
         self.assertEqual(set(p),{'schema_version','repository','base_branch','event','release_qualification','required_workflows'})
         self.assertEqual(p['schema_version'],1)
         self.assertEqual(p['repository'],'Mikeyphw/arm64-static-tools')
-        self.assertEqual(p['base_branch'],'feature/ast-recovery-ci-qualification-20261117')
+        self.assertEqual(p['base_branch'],'master')
         self.assertEqual(p['event'],'pull_request')
         self.assertEqual(p['release_qualification'],'separate')
         self.assertEqual(p['required_workflows'],[{'name':'Package ARM64 module','workflow_id':420937101}])

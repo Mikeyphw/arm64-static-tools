@@ -4,9 +4,16 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 ZIP=${1:-}
 
 if [[ -z "$ZIP" ]]; then
-  ZIP=$(ls -1t "$ROOT"/dist/arm64-static-tools-*.zip 2>/dev/null | head -n1 || true)
+  shopt -s nullglob
+  for candidate in "$ROOT"/dist/arm64-static-tools-*.zip; do
+    [[ -f "$candidate" && ! -L "$candidate" ]] || continue
+    if [[ -z "$ZIP" || "$candidate" -nt "$ZIP" ]]; then ZIP=$candidate; fi
+  done
 fi
-[[ -n "$ZIP" && -f "$ZIP" ]] || { echo "No module ZIP found. Run: make package" >&2; exit 1; }
+[[ -n "$ZIP" && -f "$ZIP" && ! -L "$ZIP" ]] || { echo "No module ZIP found. Run: make package" >&2; exit 1; }
+
+# Verify the exact module before any privileged installer is entered.
+python3 "$ROOT/scripts/verify_module_zip.py" "$ZIP"
 
 run_root() {
   if [[ $(id -u) -eq 0 ]]; then
